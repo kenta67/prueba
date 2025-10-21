@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Inventario y Clientes - Firebase Avanzado</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            color: #1f2937;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+        }
+        .card {
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+        }
+        .card:hover {
+            box-shadow: 0 10px 15px rgba(0, 0, 0, 0.1);
+        }
+        .btn {
+            transition: all 0.2s ease;
+        }
+        .btn:active {
+            transform: scale(0.98);
+        }
+        .hidden {
+            display: none;
+        }
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid rgba(255,255,255,.3);
+            border-radius: 50%;
+            border-top-color: #fff;
+            animation: spin 1s ease-in-out infinite;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        .fade-in {
+            animation: fadeIn 0.5s ease-in-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        .toast {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 1rem;
+            border-radius: 8px;
+            color: white;
+            z-index: 1000;
+            transform: translateX(400px);
+            transition: transform 0.3s ease;
+        }
+        .toast.show {
+            transform: translateX(0);
+        }
+        .toast.success { background-color: #10b981; }
+        .toast.error { background-color: #ef4444; }
+        .toast.warning { background-color: #f59e0b; }
+        .toast.info { background-color: #3b82f6; }
+        .image-preview {
+            max-width: 100px;
+            max-height: 100px;
+            object-fit: cover;
+            border-radius: 8px;
+            margin-top: 0.5rem;
+        }
+        .provider-btn {
+            transition: all 0.3s ease;
+        }
+        .provider-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        .modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1001;
+        }
+        .modal-content {
+            background-color: white;
+            padding: 2rem;
+            border-radius: 8px;
+            width: 90%;
+            max-width: 500px;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body class="p-6">
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { 
+            getAuth, 
+            createUserWithEmailAndPassword, 
+            signInWithEmailAndPassword, 
+            signOut,
+            onAuthStateChanged,
+            GoogleAuthProvider,
+            FacebookAuthProvider,
+            signInWithPopup
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
+        import { getPerformance, trace } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-performance.js";
+
+        // Configuración de Firebase
+        const firebaseConfig = {
+            apiKey: "AIzaSyDCoBZ42eVFoIo0ocyUHiKfmHkiy_r8Zes",
+            authDomain: "tienda-5f1a7.firebaseapp.com",
+            databaseURL: "https://tienda-5f1a7-default-rtdb.firebaseio.com",
+            projectId: "tienda-5f1a7",
+            storageBucket: "tienda-5f1a7.firebasestorage.app",
+            messagingSenderId: "679213085410",
+            appId: "1:679213085410:web:a2b6afd632d1c1a8ed24bb"
+        };
+
+        // Inicializar Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        const storage = getStorage(app);
+        const perf = getPerformance(app);
+        
+        // ID de la aplicación
+        const appId = "tienda-app";
+
+        // Proveedores de autenticación
+        const googleProvider = new GoogleAuthProvider();
+        googleProvider.addScope('email');
+        googleProvider.setCustomParameters({
+            prompt: 'select_account'
+        });
+
+        const facebookProvider = new FacebookAuthProvider();
+        facebookProvider.addScope('email');
+        facebookProvider.addScope('public_profile');
+
+        // Referencias a elementos del DOM
+        const authContainer = document.getElementById('authContainer');
+        const appContainer = document.getElementById('appContainer');
+        const loginForm = document.getElementById('loginForm');
+        const registerForm = document.getElementById('registerForm');
+        const showRegisterLink = document.getElementById('showRegister');
+        const showLoginLink = document.getElementById('showLogin');
+        const logoutBtn = document.getElementById('logoutBtn');
+        const userEmailDisplay = document.getElementById('userEmailDisplay');
+
+        // Estado de autenticación
+        let userId = null;
+        let editingProductId = null;
+        let editingClientId = null;
+
+        // ==================== MONITOREO DE PERFORMANCE ====================
+        function startPerformanceTrace(traceName) {
+            const perfTrace = trace(perf, traceName);
+            perfTrace.start();
+            return perfTrace;
+        }
+
+        function stopPerformanceTrace(perfTrace) {
+            if (perfTrace) {
+                perfTrace.stop();
+            }
+        }
+
+        // Métricas personalizadas
+        const customMetrics = {
+            productosAgregados: 0,
+            clientesAgregados: 0,
+            archivosSubidos: 0,
+            errores: 0
+        };
+
+        function logMetric(metricName, value = 1) {
+            customMetrics[metricName] = (customMetrics[metricName] || 0) + value;
+            console.log(`Métrica [${metricName}]: ${customMetrics[metricName]}`);
+            
+            // Aquí podrías enviar estas métricas a un servicio de analytics
+            if (window.gtag) {
+                gtag('event', metricName, {
+                    'event_category': 'custom_metrics',
+                    'value': value
+                });
+            }
+        }
+
+        // ==================== NOTIFICACIONES ====================
+        function showNotification(message, type = 'info') {
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.innerHTML = `
+                <div class="flex items-center justify-between">
+                    <span>${message}</span>
+                    <button onclick="this.parentElement.parentElement.remove()" class="ml-4 text-white">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+            `;
+            
+            document.body.appendChild(toast);
+            
+            setTimeout(() => {
+                toast.classList.add('show');
+            }, 100);
+            
+            setTimeout(() => {
+                toast.classList.remove('show');
+                setTimeout(() => {
+                    if (toast.parentElement) {
+                        toast.parentElement.removeChild(toast);
+                    }
+                }, 300);
+            }, 4000);
+        }
+
+        // ==================== AUTENTICACIÓN AVANZADA ====================
+        // Observador de estado de autenticación
+        onAuthStateChanged(auth, (user) => {
+            const trace = startPerformanceTrace('auth_state_change');
+            
+            if (user) {
+                // Usuario ha iniciado sesión
+                userId = user.uid;
+                userEmailDisplay.textContent = user.email;
+                authContainer.classList.add('hidden');
+                appContainer.classList.remove('hidden');
+                setupRealtimeListeners();
+                showNotification(`Bienvenido, ${user.email}`, 'success');
+                logMetric('sesiones_iniciadas');
+            } else {
+                // Usuario ha cerrado sesión
+                userId = null;
+                appContainer.classList.add('hidden');
+                authContainer.classList.remove('hidden');
+                showLoginForm();
+            }
+            
+            stopPerformanceTrace(trace);
+        });
+
+        // Inicio de sesión con Google
+        document.getElementById('googleSignIn').addEventListener('click', async (e) => {
+            e.preventDefault();
+            const trace = startPerformanceTrace('google_signin');
+            
+            try {
+                const result = await signInWithPopup(auth, googleProvider);
+                showNotification('Sesión iniciada con Google', 'success');
+                logMetric('login_google');
+            } catch (error) {
+                console.error("Error detallado en autenticación con Google:", error);
+                showNotification(`Error con Google: ${error.message}`, 'error');
+                logMetric('errores');
+            } finally {
+                stopPerformanceTrace(trace);
+            }
+        });
+
+        // Inicio de sesión con Facebook
+        document.getElementById('facebookSignIn').addEventListener('click', async (e) => {
+            e.preventDefault();
+            const trace = startPerformanceTrace('facebook_signin');
+            
+            try {
+                const result = await signInWithPopup(auth, facebookProvider);
+                showNotification('Sesión iniciada con Facebook', 'success');
+                logMetric('login_facebook');
+            } catch (error) {
+                console.error("Error detallado en autenticación con Facebook:", error);
+                showNotification(`Error con Facebook: ${error.message}`, 'error');
+                logMetric('errores');
+            } finally {
+                stopPerformanceTrace(trace);
+            }
+        });
+
+        // Mostrar formulario de registro
+        showRegisterLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            showRegisterForm();
+        });
+
+        // Mostrar formulario de inicio de sesión
+        showLoginLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            showLoginForm();
+        });
+
+        function showLoginForm() {
+            loginForm.classList.remove('hidden');
+            registerForm.classList.add('hidden');
+            showRegisterLink.classList.remove('hidden');
+            showLoginLink.classList.add('hidden');
+        }
+
+        function showRegisterForm() {
+            registerForm.classList.remove('hidden');
+            loginForm.classList.add('hidden');
+            showLoginLink.classList.remove('hidden');
+            showRegisterLink.classList.add('hidden');
+        }
+
+        // Registro de nuevo usuario
+        registerForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const trace = startPerformanceTrace('user_registration');
+            
+            const email = document.getElementById('registerEmail').value;
+            const password = document.getElementById('registerPassword').value;
+            const confirmPassword = document.getElementById('confirmPassword').value;
+            const registerBtn = document.getElementById('registerBtn');
+            const registerError = document.getElementById('registerError');
+
+            // Validaciones
+            if (password !== confirmPassword) {
+                registerError.textContent = "Las contraseñas no coinciden.";
+                return;
+            }
+
+            if (password.length < 6) {
+                registerError.textContent = "La contraseña debe tener al menos 6 caracteres.";
+                return;
+            }
+
+            if (!isValidEmail(email)) {
+                registerError.textContent = "El correo electrónico no es válido.";
+                return;
+            }
+
+            registerError.textContent = "";
+            registerBtn.disabled = true;
+            registerBtn.innerHTML = '<span class="loading"></span> Creando cuenta...';
+
+            try {
+                await createUserWithEmailAndPassword(auth, email, password);
+                registerForm.reset();
+                showNotification('Cuenta creada exitosamente', 'success');
+                logMetric('registros_exitosos');
+            } catch (error) {
+                console.error("Error en registro:", error);
+                registerError.textContent = getAuthErrorMessage(error.code);
+                logMetric('errores');
+            } finally {
+                registerBtn.disabled = false;
+                registerBtn.textContent = 'Crear cuenta';
+                stopPerformanceTrace(trace);
+            }
+        });
+
+        // Inicio de sesión
+        loginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const trace = startPerformanceTrace('email_login');
+            
+            const email = document.getElementById('loginEmail').value;
+            const password = document.getElementById('loginPassword').value;
+            const loginBtn = document.getElementById('loginBtn');
+            const loginError = document.getElementById('loginError');
+
+            loginError.textContent = "";
+            loginBtn.disabled = true;
+            loginBtn.innerHTML = '<span class="loading"></span> Iniciando sesión...';
+
+            try {
+                await signInWithEmailAndPassword(auth, email, password);
+                loginForm.reset();
+                showNotification('Sesión iniciada correctamente', 'success');
+                logMetric('login_email');
+            } catch (error) {
+                console.error("Error en inicio de sesión:", error);
+                loginError.textContent = getAuthErrorMessage(error.code);
+                logMetric('errores');
+            } finally {
+                loginBtn.disabled = false;
+                loginBtn.textContent = 'Iniciar sesión';
+                stopPerformanceTrace(trace);
+            }
+        });
+
+        // Cerrar sesión
+        logoutBtn.addEventListener('click', async () => {
+            try {
+                await signOut(auth);
+                showNotification('Sesión cerrada correctamente', 'info');
+            } catch (error) {
+                console.error("Error al cerrar sesión:", error);
+                showNotification('Error al cerrar sesión', 'error');
+                logMetric('errores');
+            }
+        });
+
+        // ==================== ALMACENAMIENTO DE ARCHIVOS ====================
+        // Función para subir archivos
+        async function uploadFile(file, filePath) {
+            const trace = startPerformanceTrace('file_upload');
+            
+            try {
+                // Validar que el archivo sea una imagen
+                if (!file.type.startsWith('image/')) {
+                    throw new Error('El archivo debe ser una imagen');
+                }
+                
+                // Validar tamaño del archivo (máximo 5MB)
+                if (file.size > 5 * 1024 * 1024) {
+                    throw new Error('La imagen no puede ser mayor a 5MB');
+                }
+                
+                const storageRef = ref(storage, filePath);
+                const snapshot = await uploadBytes(storageRef, file);
+                const downloadURL = await getDownloadURL(snapshot.ref);
+                
+                logMetric('archivosSubidos');
+                stopPerformanceTrace(trace);
+                return downloadURL;
+            } catch (error) {
+                console.error("Error al subir archivo:", error);
+                showNotification(`Error al subir archivo: ${error.message}`, 'error');
+                logMetric('errores');
+                stopPerformanceTrace(trace);
+                throw error;
+            }
+        }
+        
+
+        // Función para eliminar archivos - CORREGIDA
+        async function deleteFile(fileUrl) {
+            try {
+                // Extraer la ruta del archivo desde la URL de descarga
+                // Las URLs de Firebase Storage tienen un formato específico
+                const matches = fileUrl.match(/o\/(.+)\?/);
+                if (matches && matches[1]) {
+                    const filePath = decodeURIComponent(matches[1]);
+                    const fileRef = ref(storage, filePath);
+                    await deleteObject(fileRef);
+                    logMetric('archivosEliminados');
+                } else {
+                    throw new Error('Formato de URL no válido');
+                }
+            } catch (error) {
+                console.error("Error al eliminar archivo:", error);
+                throw error;
+            }
+        }
+
+        // Preview de imagen
+        function setupImagePreview(inputId, previewId) {
+            const input = document.getElementById(inputId);
+            const preview = document.getElementById(previewId);
+            
+            input.addEventListener('change', function(e) {
+                const file = e.target.files[0];
+                if (file) {
+                    // Validar que sea una imagen
+                    if (!file.type.startsWith('image/')) {
+                        showNotification('El archivo debe ser una imagen', 'error');
+                        input.value = '';
+                        preview.classList.add('hidden');
+                        return;
+                    }
+                    
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        preview.src = e.target.result;
+                        preview.classList.remove('hidden');
+                    };
+                    reader.readAsDataURL(file);
+                } else {
+                    preview.classList.add('hidden');
+                }
+            });
+        }
+
+        // ==================== GESTIÓN DE DATOS ====================
+        function setupRealtimeListeners() {
+            if (!userId) return;
+
+            const productsCollection = collection(db, `/artifacts/${appId}/users/${userId}/productos`);
+            const clientesCollection = collection(db, `/artifacts/${appId}/users/${userId}/clientes`);
+
+            // Escuchar productos
+            onSnapshot(query(productsCollection), (snapshot) => {
+                const productList = document.getElementById('productList');
+                productList.innerHTML = '';
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const li = createProductItem(doc.id, data);
+                    productList.appendChild(li);
+                });
+                logMetric('productos_cargados', snapshot.size);
+            });
+
+            // Escuchar clientes
+            onSnapshot(query(clientesCollection), (snapshot) => {
+                const clientList = document.getElementById('clientList');
+                clientList.innerHTML = '';
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const li = createClientItem(doc.id, data);
+                    clientList.appendChild(li);
+                });
+                logMetric('clientes_cargados', snapshot.size);
+            });
+        }
+
+        function createProductItem(docId, data) {
+            const li = document.createElement('li');
+            li.className = 'p-3 my-2 bg-white rounded-lg shadow-sm fade-in';
+            
+            li.innerHTML = `
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center space-x-4">
+                        ${data.imagenUrl ? 
+                            `<img src="${data.imagenUrl}" alt="${data.nombre}" class="w-12 h-12 object-cover rounded-lg">` : 
+                            '<div class="w-12 h-12 bg-gray-200 rounded-lg flex items-center justify-center"><i class="fas fa-image text-gray-400"></i></div>'
+                        }
+                        <div>
+                            <div class="font-semibold">${data.nombre}</div>
+                            <div class="text-sm text-gray-600">$${data.precio}</div>
+                            ${data.descripcion ? `<div class="text-xs text-gray-500">${data.descripcion}</div>` : ''}
+                        </div>
+                    </div>
+                    <div class="flex space-x-2">
+                        <button class="edit-product text-blue-500 hover:text-blue-700 text-lg" title="Editar producto">
+                            <i class="fas fa-edit"></i>
+                        </button>
+                        <button class="delete-product text-red-500 hover:text-red-700 text-lg" title="Eliminar producto">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            li.querySelector('.delete-product').onclick = () => deleteData('productos', docId, data.imagenUrl);
+            li.querySelector('.edit-product').onclick = () => editProduct(docId, data);
+
+            return li;
+        }
+
+        function createClientItem(docId, data) {
+            const li = document.createElement('li');
+            li.className = 'p-3 my-2 bg-white rounded-lg shadow-sm fade-in';
+            
+            li.innerHTML = `
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center space-x-4">
+                        ${data.imagenUrl ? 
+                            `<img src="${data.imagenUrl}" alt="${data.nombre}" class="w-12 h-12 object-cover rounded-lg">` : 
+                            '<div class="w-12 h-12 bg-gray-200 rounded-lg flex items-center justify-center"><i class="fas fa-user text-gray-400"></i></div>'
+                        }
+                        <div>
+                            <div class="font-semibold">${data.nombre}</div>
+                            <div class="text-sm text-gray-600">${data.email}</div>
+                            ${data.telefono ? `<div class="text-xs text-gray-500">${data.telefono}</div>` : ''}
+                        </div>
+                    </div>
+                    <div class="flex space-x-2">
+                        <button class="edit-client text-blue-500 hover:text-blue-700 text-lg" title="Editar cliente">
+                            <i class="fas fa-edit"></i>
+                        </button>
+                        <button class="delete-client text-red-500 hover:text-red-700 text-lg" title="Eliminar cliente">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            li.querySelector('.delete-client').onclick = () => deleteData('clientes', docId, data.imagenUrl);
+            li.querySelector('.edit-client').onclick = () => editClient(docId, data);
+
+            return li;
+        }
+
+        // Agregar producto con imagen
+        async function addProducto(nombre, precio, descripcion, imagenFile) {
+            const trace = startPerformanceTrace('add_product');
+            
+            if (!userId) return;
+
+            const productBtn = document.querySelector('#productForm button[type="submit"]');
+            const originalText = productBtn.innerHTML;
+
+            try {
+                productBtn.disabled = true;
+                productBtn.innerHTML = '<span class="loading"></span> Subiendo imagen...';
+
+                let imagenUrl = null;
+                
+                // Subir imagen si existe
+                if (imagenFile) {
+                    const filePath = `productos/${userId}/${Date.now()}_${imagenFile.name}`;
+                    imagenUrl = await uploadFile(imagenFile, filePath);
+                }
+
+                productBtn.innerHTML = '<span class="loading"></span> Guardando producto...';
+
+                await addDoc(collection(db, `/artifacts/${appId}/users/${userId}/productos`), {
+                    nombre: nombre.trim(),
+                    precio: Number(precio),
+                    descripcion: descripcion.trim(),
+                    imagenUrl: imagenUrl,
+                    fechaCreacion: new Date(),
+                    fechaActualizacion: new Date()
+                });
+
+                showNotification('Producto agregado correctamente', 'success');
+                logMetric('productosAgregados');
+            } catch (error) {
+                console.error("Error al agregar producto:", error);
+                showNotification('Error al agregar producto: ' + error.message, 'error');
+                logMetric('errores');
+            } finally {
+                productBtn.disabled = false;
+                productBtn.innerHTML = originalText;
+                stopPerformanceTrace(trace);
+            }
+        }
+
+        // Agregar cliente con imagen
+        async function addCliente(nombre, email, telefono, imagenFile) {
+            const trace = startPerformanceTrace('add_client');
+            
+            if (!userId) return;
+
+            const clientBtn = document.querySelector('#clientForm button[type="submit"]');
+            const originalText = clientBtn.innerHTML;
+
+            try {
+                clientBtn.disabled = true;
+                clientBtn.innerHTML = '<span class="loading"></span> Subiendo imagen...';
+
+                let imagenUrl = null;
+                
+                // Subir imagen si existe
+                if (imagenFile) {
+                    const filePath = `clientes/${userId}/${Date.now()}_${imagenFile.name}`;
+                    imagenUrl = await uploadFile(imagenFile, filePath);
+                }
+
+                clientBtn.innerHTML = '<span class="loading"></span> Guardando cliente...';
+
+                await addDoc(collection(db, `/artifacts/${appId}/users/${userId}/clientes`), {
+                    nombre: nombre.trim(),
+                    email: email.toLowerCase().trim(),
+                    telefono: telefono.trim(),
+                    imagenUrl: imagenUrl,
+                    fechaRegistro: new Date(),
+                    fechaActualizacion: new Date()
+                });
+
+                showNotification('Cliente agregado correctamente', 'success');
+                logMetric('clientesAgregados');
+            } catch (error) {
+                console.error("Error al agregar cliente:", error);
+                showNotification('Error al agregar cliente: ' + error.message, 'error');
+                logMetric('errores');
+            } finally {
+                clientBtn.disabled = false;
+                clientBtn.innerHTML = originalText;
+                stopPerformanceTrace(trace);
+            }
+        }
+
+        // Eliminar datos con archivos
+        async function deleteData(collectionName, docId, fileUrl) {
+            if (!confirm("¿Estás seguro de que quieres eliminar este elemento?")) return;
+            if (!userId) return;
+
+            const trace = startPerformanceTrace(`delete_${collectionName.slice(0, -1)}`);
+
+            try {
+                // Eliminar archivo asociado si existe
+                if (fileUrl) {
+                    await deleteFile(fileUrl);
+                }
+
+                await deleteDoc(doc(db, `/artifacts/${appId}/users/${userId}/${collectionName}`, docId));
+                showNotification('Elemento eliminado correctamente', 'success');
+            } catch (error) {
+                console.error("Error al eliminar documento:", error);
+                showNotification('Error al eliminar elemento: ' + error.message, 'error');
+                logMetric('errores');
+            } finally {
+                stopPerformanceTrace(trace);
+            }
+        }
+
+        // ==================== FUNCIONALIDAD DE EDICIÓN ====================
+        // Editar producto
+        function editProduct(docId, data) {
+            editingProductId = docId;
+            
+            // Crear modal de edición
+            const modal = document.createElement('div');
+            modal.className = 'modal';
+            modal.innerHTML = `
+                <div class="modal-content">
+                    <h3 class="text-lg font-bold mb-4">Editar Producto</h3>
+                    <form id="editProductForm" class="space-y-4">
+                        <div>
+                            <label for="editProductName" class="block text-sm font-medium text-gray-700 mb-1">Nombre</label>
+                            <input type="text" id="editProductName" value="${data.nombre}" required 
+                                   class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label for="editProductPrice" class="block text-sm font-medium text-gray-700 mb-1">Precio</label>
+                            <input type="number" id="editProductPrice" value="${data.precio}" step="0.01" required 
+                                   class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label for="editProductDescription" class="block text-sm font-medium text-gray-700 mb-1">Descripción</label>
+                            <textarea id="editProductDescription" 
+                                      class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" rows="3">${data.descripcion || ''}</textarea>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Imagen actual</label>
+                            ${data.imagenUrl ? 
+                                `<img src="${data.imagenUrl}" alt="Imagen actual" class="image-preview">` : 
+                                '<p class="text-gray-500">No hay imagen</p>'
+                            }
+                        </div>
+                        <div>
+                            <label for="editProductImage" class="block text-sm font-medium text-gray-700 mb-1">Nueva imagen (opcional)</label>
+                            <input type="file" id="editProductImage" accept="image/*" 
+                                   class="w-full p-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <img id="editProductImagePreview" class="image-preview hidden" alt="Vista previa">
+                        </div>
+                        <div class="flex justify-end space-x-2 mt-4">
+                            <button type="button" id="cancelEditProduct" class="px-4 py-2 bg-gray-300 rounded-md hover:bg-gray-400">Cancelar</button>
+                            <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Guardar cambios</button>
+                        </div>
+                    </form>
+                </div>
+            `;
+            
+            document.body.appendChild(modal);
+            
+            // Configurar preview de imagen
+            const imageInput = modal.querySelector('#editProductImage');
+            const preview = modal.querySelector('#editProductImagePreview');
+            
+            imageInput.addEventListener('change', function(e) {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        preview.src = e.target.result;
+                        preview.classList.remove('hidden');
+                    };
+                    reader.readAsDataURL(file);
+                } else {
+                    preview.classList.add('hidden');
+                }
+            });
+            
+            // Cancelar edición
+            modal.querySelector('#cancelEditProduct').onclick = () => {
+                document.body.removeChild(modal);
+                editingProductId = null;
+            };
+            
+            // Enviar formulario de edición
+            modal.querySelector('#editProductForm').onsubmit = async (e) => {
+                e.preventDefault();
+                
+                const nombre = modal.querySelector('#editProductName').value;
+                const precio = modal.querySelector('#editProductPrice').value;
+                const descripcion = modal.querySelector('#editProductDescription').value;
+                const imagenFile = modal.querySelector('#editProductImage').files[0];
+                
+                try {
+                    let imagenUrl = data.imagenUrl;
+                    
+                    // Subir nueva imagen si se seleccionó una
+                    if (imagenFile) {
+                        // Eliminar imagen anterior si existe
+                        if (imagenUrl) {
+                            try {
+                                await deleteFile(imagenUrl);
+                            } catch (error) {
+                                console.error("Error al eliminar imagen anterior:", error);
+                            }
+                        }
+                        
+                        const filePath = `productos/${userId}/${Date.now()}_${imagenFile.name}`;
+                        imagenUrl = await uploadFile(imagenFile, filePath);
+                    }
+                    
+                    await updateDoc(doc(db, `/artifacts/${appId}/users/${userId}/productos`, docId), {
+                        nombre: nombre.trim(),
+                        precio: Number(precio),
+                        descripcion: descripcion.trim(),
+                        imagenUrl: imagenUrl,
+                        fechaActualizacion: new Date()
+                    });
+                    
+                    showNotification('Producto actualizado correctamente', 'success');
+                    document.body.removeChild(modal);
+                    editingProductId = null;
+                } catch (error) {
+                    console.error("Error al actualizar producto:", error);
+                    showNotification('Error al actualizar producto: ' + error.message, 'error');
+                }
+            };
+        }
+
+        // Editar cliente
+        function editClient(docId, data) {
+            editingClientId = docId;
+            
+            // Crear modal de edición
+            const modal = document.createElement('div');
+            modal.className = 'modal';
+            modal.innerHTML = `
+                <div class="modal-content">
+                    <h3 class="text-lg font-bold mb-4">Editar Cliente</h3>
+                    <form id="editClientForm" class="space-y-4">
+                        <div>
+                            <label for="editClientName" class="block text-sm font-medium text-gray-700 mb-1">Nombre</label>
+                            <input type="text" id="editClientName" value="${data.nombre}" required 
+                                   class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label for="editClientEmail" class="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                            <input type="email" id="editClientEmail" value="${data.email}" required 
+                                   class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label for="editClientPhone" class="block text-sm font-medium text-gray-700 mb-1">Teléfono</label>
+                            <input type="tel" id="editClientPhone" value="${data.telefono || ''}" 
+                                   class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Foto actual</label>
+                            ${data.imagenUrl ? 
+                                `<img src="${data.imagenUrl}" alt="Foto actual" class="image-preview">` : 
+                                '<p class="text-gray-500">No hay foto</p>'
+                            }
+                        </div>
+                        <div>
+                            <label for="editClientImage" class="block text-sm font-medium text-gray-700 mb-1">Nueva foto (opcional)</label>
+                            <input type="file" id="editClientImage" accept="image/*" 
+                                   class="w-full p-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <img id="editClientImagePreview" class="image-preview hidden" alt="Vista previa">
+                        </div>
+                        <div class="flex justify-end space-x-2 mt-4">
+                            <button type="button" id="cancelEditClient" class="px-4 py-2 bg-gray-300 rounded-md hover:bg-gray-400">Cancelar</button>
+                            <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Guardar cambios</button>
+                        </div>
+                    </form>
+                </div>
+            `;
+            
+            document.body.appendChild(modal);
+            
+            // Configurar preview de imagen
+            const imageInput = modal.querySelector('#editClientImage');
+            const preview = modal.querySelector('#editClientImagePreview');
+            
+            imageInput.addEventListener('change', function(e) {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        preview.src = e.target.result;
+                        preview.classList.remove('hidden');
+                    };
+                    reader.readAsDataURL(file);
+                } else {
+                    preview.classList.add('hidden');
+                }
+            });
+            
+            // Cancelar edición
+            modal.querySelector('#cancelEditClient').onclick = () => {
+                document.body.removeChild(modal);
+                editingClientId = null;
+            };
+            
+            // Enviar formulario de edición
+            modal.querySelector('#editClientForm').onsubmit = async (e) => {
+                e.preventDefault();
+                
+                const nombre = modal.querySelector('#editClientName').value;
+                const email = modal.querySelector('#editClientEmail').value;
+                const telefono = modal.querySelector('#editClientPhone').value;
+                const imagenFile = modal.querySelector('#editClientImage').files[0];
+                
+                try {
+                    let imagenUrl = data.imagenUrl;
+                    
+                    // Subir nueva imagen si se seleccionó una
+                    if (imagenFile) {
+                        // Eliminar imagen anterior si existe
+                        if (imagenUrl) {
+                            try {
+                                await deleteFile(imagenUrl);
+                            } catch (error) {
+                                console.error("Error al eliminar imagen anterior:", error);
+                            }
+                        }
+                        
+                        const filePath = `clientes/${userId}/${Date.now()}_${imagenFile.name}`;
+                        imagenUrl = await uploadFile(imagenFile, filePath);
+                    }
+                    
+                    await updateDoc(doc(db, `/artifacts/${appId}/users/${userId}/clientes`, docId), {
+                        nombre: nombre.trim(),
+                        email: email.toLowerCase().trim(),
+                        telefono: telefono.trim(),
+                        imagenUrl: imagenUrl,
+                        fechaActualizacion: new Date()
+                    });
+                    
+                    showNotification('Cliente actualizado correctamente', 'success');
+                    document.body.removeChild(modal);
+                    editingClientId = null;
+                } catch (error) {
+                    console.error("Error al actualizar cliente:", error);
+                    showNotification('Error al actualizar cliente: ' + error.message, 'error');
+                }
+            };
+        }
+
+        // ==================== UTILIDADES ====================
+        function isValidEmail(email) {
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            return emailRegex.test(email);
+        }
+
+        function getAuthErrorMessage(errorCode) {
+            const messages = {
+                'auth/email-already-in-use': 'Este correo electrónico ya está en uso.',
+                'auth/invalid-email': 'El correo electrónico no es válido.',
+                'auth/operation-not-allowed': 'La operación no está permitida.',
+                'auth/weak-password': 'La contraseña es demasiado débil.',
+                'auth/user-disabled': 'La cuenta ha sido deshabilitada.',
+                'auth/user-not-found': 'No existe una cuenta con este correo electrónico.',
+                'auth/wrong-password': 'La contraseña es incorrecta.',
+                'auth/popup-closed-by-user': 'La ventana de autenticación fue cerrada.',
+                'auth/account-exists-with-different-credential': 'Ya existe una cuenta con este email.',
+                'auth/auth-domain-config-required': 'Configuración de dominio de auth requerida.',
+                'auth/cancelled-popup-request': 'Solicitud de ventana emergente cancelada.',
+                'auth/operation-not-supported-in-this-environment': 'Operación no soportada en este entorno.'
+            };
+            return messages[errorCode] || 'Ocurrió un error inesperado. Inténtalo de nuevo.';
+        }
+
+        // ==================== EVENT LISTENERS ====================
+        document.getElementById('productForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const nombre = document.getElementById('productName').value;
+            const precio = document.getElementById('productPrice').value;
+            const descripcion = document.getElementById('productDescription').value;
+            const imagenFile = document.getElementById('productImage').files[0];
+            
+            if (nombre && precio) {
+                addProducto(nombre, precio, descripcion, imagenFile);
+                document.getElementById('productForm').reset();
+                document.getElementById('productImagePreview').classList.add('hidden');
+            }
+        });
+
+        document.getElementById('clientForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const nombre = document.getElementById('clientName').value;
+            const email = document.getElementById('clientEmail').value;
+            const telefono = document.getElementById('clientPhone').value;
+            const imagenFile = document.getElementById('clientImage').files[0];
+            
+            if (nombre && email) {
+                addCliente(nombre, email, telefono, imagenFile);
+                document.getElementById('clientForm').reset();
+                document.getElementById('clientImagePreview').classList.add('hidden');
+            }
+        });
+
+        // Configurar preview de imágenes
+        setupImagePreview('productImage', 'productImagePreview');
+        setupImagePreview('clientImage', 'clientImagePreview');
+
+        // Mostrar métricas en consola cada 30 segundos (para monitoreo)
+        setInterval(() => {
+            console.log('=== MÉTRICAS DE LA APLICACIÓN ===', customMetrics);
+        }, 30000);
+
+    </script>
+
+    <!-- Contenedor de autenticación -->
+    <div id="authContainer" class="w-full max-w-md bg-white rounded-xl shadow-lg overflow-hidden">
+        <div class="p-8">
+            <h1 class="text-2xl font-bold text-center text-gray-800 mb-2">Sistema de Inventario</h1>
+            <p class="text-center text-gray-600 mb-8">Inicia sesión o regístrate para continuar</p>
+            
+            <!-- Formulario de inicio de sesión -->
+            <form id="loginForm" class="space-y-4">
+                <div>
+                    <label for="loginEmail" class="block text-sm font-medium text-gray-700 mb-1">Correo electrónico</label>
+                    <input type="email" id="loginEmail" required 
+                           class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div>
+                    <label for="loginPassword" class="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
+                    <input type="password" id="loginPassword" required 
+                           class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div id="loginError" class="text-red-500 text-sm"></div>
+                <button type="submit" id="loginBtn" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded-md hover:bg-blue-700 transition-colors">
+                    Iniciar sesión
+                </button>
+            </form>
+            
+            <!-- Formulario de registro -->
+            <form id="registerForm" class="hidden space-y-4">
+                <div>
+                    <label for="registerEmail" class="block text-sm font-medium text-gray-700 mb-1">Correo electrónico</label>
+                    <input type="email" id="registerEmail" required 
+                           class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div>
+                    <label for="registerPassword" class="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
+                    <input type="password" id="registerPassword" required 
+                           class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div>
+                    <label for="confirmPassword" class="block text-sm font-medium text-gray-700 mb-1">Confirmar contraseña</label>
+                    <input type="password" id="confirmPassword" required 
+                           class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div id="registerError" class="text-red-500 text-sm"></div>
+                <button type="submit" id="registerBtn" class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded-md hover:bg-green-700 transition-colors">
+                    Crear cuenta
+                </button>
+            </form>
+
+            <!-- Proveedores externos -->
+            <div class="mt-6">
+                <div class="relative">
+                    <div class="absolute inset-0 flex items-center">
+                        <div class="w-full border-t border-gray-300"></div>
+                    </div>
+                    <div class="relative flex justify-center text-sm">
+                        <span class="px-2 bg-white text-gray-500">O continúa con</span>
+                    </div>
+                </div>
+                <div class="mt-4 grid grid-cols-2 gap-3">
+                    <button id="googleSignIn" class="provider-btn w-full inline-flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-sm bg-white text-sm font-medium text-gray-500 hover:bg-gray-50">
+                        <i class="fab fa-google text-red-500 mr-2"></i>
+                        Google
+                    </button>
+                    <button id="facebookSignIn" class="provider-btn w-full inline-flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-sm bg-white text-sm font-medium text-gray-500 hover:bg-gray-50">
+                        <i class="fab fa-facebook text-blue-600 mr-2"></i>
+                        Facebook
+                    </button>
+                </div>
+            </div>
+            
+            <div class="mt-4 text-center">
+                <a href="#" id="showRegister" class="text-blue-600 hover:text-blue-800 text-sm">¿No tienes cuenta? Regístrate aquí</a>
+                <a href="#" id="showLogin" class="hidden text-blue-600 hover:text-blue-800 text-sm">¿Ya tienes cuenta? Inicia sesión aquí</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Contenedor principal de la aplicación -->
+    <div id="appContainer" class="hidden w-full max-w-6xl">
+        <div class="bg-white rounded-xl shadow-lg overflow-hidden">
+            <div class="bg-gradient-to-r from-blue-600 to-purple-600 p-4 text-white flex justify-between items-center">
+                <div>
+                    <h1 class="text-2xl font-bold">Sistema de Inventario y Clientes</h1>
+                    <p class="text-blue-100 text-sm">Monitoreo en tiempo real activo</p>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <span id="userEmailDisplay" class="text-sm bg-white/20 px-3 py-1 rounded-full"></span>
+                    <button id="logoutBtn" class="bg-white text-blue-600 font-bold py-1 px-3 rounded text-sm hover:bg-blue-100 transition-colors">
+                        Cerrar sesión
+                    </button>
+                </div>
+            </div>
+            
+            <div class="p-6">
+                <!-- Sección de Productos -->
+                <div class="bg-gray-50 p-6 rounded-lg shadow-sm mb-8">
+                    <h2 class="text-xl font-semibold mb-4 text-gray-700 flex items-center">
+                        <i class="fas fa-boxes mr-2 text-blue-500"></i>
+                        Productos
+                    </h2>
+                    <form id="productForm" class="space-y-4 mb-6">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <input type="text" id="productName" placeholder="Nombre del producto" required 
+                                   class="p-3 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <input type="number" id="productPrice" placeholder="Precio" required step="0.01" 
+                                   class="p-3 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <textarea id="productDescription" placeholder="Descripción del producto (opcional)"
+                                  class="w-full p-3 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500" rows="2"></textarea>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Imagen del producto (opcional)</label>
+                            <input type="file" id="productImage" accept="image/*" 
+                                   class="w-full p-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <img id="productImagePreview" class="image-preview hidden" alt="Vista previa">
+                        </div>
+                        <button type="submit" class="w-full bg-blue-600 text-white font-bold py-3 px-6 rounded-md hover:bg-blue-700 transition-colors">
+                            <i class="fas fa-plus mr-2"></i>Agregar Producto
+                        </button>
+                    </form>
+                    <ul id="productList" class="space-y-2">
+                        <!-- Los productos se cargarán aquí -->
+                    </ul>
+                </div>
+
+                <!-- Sección de Clientes -->
+                <div class="bg-gray-50 p-6 rounded-lg shadow-sm">
+                    <h2 class="text-xl font-semibold mb-4 text-gray-700 flex items-center">
+                        <i class="fas fa-users mr-2 text-green-500"></i>
+                        Clientes
+                    </h2>
+                    <form id="clientForm" class="space-y-4 mb-6">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <input type="text" id="clientName" placeholder="Nombre del cliente" required 
+                                   class="p-3 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <input type="email" id="clientEmail" placeholder="Email" required 
+                                   class="p-3 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <input type="tel" id="clientPhone" placeholder="Teléfono (opcional)" 
+                                   class="p-3 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">Foto del cliente (opcional)</label>
+                                <input type="file" id="clientImage" accept="image/*" 
+                                       class="w-full p-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <img id="clientImagePreview" class="image-preview hidden" alt="Vista previa">
+                            </div>
+                        </div>
+                        <button type="submit" class="w-full bg-green-600 text-white font-bold py-3 px-6 rounded-md hover:bg-green-700 transition-colors">
+                            <i class="fas fa-user-plus mr-2"></i>Agregar Cliente
+                        </button>
+                    </form>
+                    <ul id="clientList" class="space-y-2">
+                        <!-- Los clientes se cargarán aquí -->
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>
